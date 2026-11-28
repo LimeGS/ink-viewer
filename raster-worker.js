@@ -36,6 +36,8 @@ async function renderLabel(url) {
 }
 
 const maxTiffBytes = 32 * 1024 * 1024;
+const maxCropDownloadBytes = 64 * 1024 * 1024;
+const maxCropDecodedBytes = 96 * 1024 * 1024;
 async function readBounded(response, limit) {
   const reader = response.body.getReader();
   if (Number(response.headers.get('Content-Length')) > limit) {
@@ -63,7 +65,7 @@ function openTiffByRange(src) {
     async request({headers, signal}) {
       const match = /^bytes=(\d+)-(\d+)$/.exec(headers.Range);
       const length = match ? Number(match[2]) - Number(match[1]) + 1 : 0;
-      if (!(length > 0) || (requested += length) > maxTiffBytes) throw Error('Crop exceeds the range download limit');
+      if (!(length > 0) || (requested += length) > maxCropDownloadBytes) throw Error('Crop exceeds the range download limit');
       const response = await fetch(src, {
         headers, signal, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'
       });
@@ -107,11 +109,11 @@ async function renderTiff(url) {
     if (scale !== 1 || !/^\d+,\d+,\d+,\d+$/.test(crop)) throw Error('Invalid TIFF crop');
     const [x, y, cw, ch] = crop.split(',').map(Number);
     if (![x,y,cw,ch].every(Number.isSafeInteger) || cw < 1 || ch < 1 ||
-        Math.max(cw,ch) > 2048 || x + cw > w || y + ch > h) throw Error('TIFF crop is outside the map');
+        Math.max(cw,ch) > 6144 || x + cw > w || y + ch > h) throw Error('TIFF crop is outside the map');
     const tw = image.getTileWidth(), th = image.getTileHeight();
     const tilesAcross = Math.ceil((x + cw) / tw) - Math.floor(x / tw);
     const tilesDown = Math.ceil((y + ch) / th) - Math.floor(y / th);
-    if (tw * th * tilesAcross * tilesDown * channels * Math.ceil(bits / 8) > maxTiffBytes)
+    if (tw * th * tilesAcross * tilesDown * channels * Math.ceil(bits / 8) > maxCropDecodedBytes)
       throw Error('The TIFF blocks are too large to decode this crop');
     window = [x, y, x + cw, y + ch];
     width = cw;
