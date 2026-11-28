@@ -7,12 +7,17 @@ const {read,sourcePath}=require('./source.cjs');
 const MAP='/api/mapa/catalog/PHercX/segments/seg-1/ink-detection/m.tif?escala=1';
 const FRAME='../catalog/PHercX/segments/seg-1/ink-detection/m';
 
-async function page({html,dims={ok:true,body:{w:10000,h:5000}},point=[60,40]}={}){
+async function page({html,dims={ok:true,body:{w:10000,h:5000}},point=[60,40],staticMode=false}={}){
  const dom=new JSDOM(html??'<div class="toolbar"><a id="download">Open PNG</a></div><div id="viewport"></div>',
   {url:'http://localhost/all-gallery/index.html',runScripts:'outside-only'});
  const w=dom.window,calls={fetch:[],show:0,msg:[]};
  w.fetch=async url=>{calls.fetch.push(String(url));return {ok:dims.ok,json:async()=>dims.body}};
  w.show=()=>{calls.show++};w.msg=t=>{calls.msg.push(t)};
+ if(staticMode){
+  w.document.body.insertAdjacentHTML('beforeend','<div id="notice"></div>');
+  w.VISOR_STATIC={cropDimensions:async()=>dims.body};
+  w.modoEtiq=w.setLabelMode=()=>{};
+ }
  const context=dom.getInternalVMContext();
  vm.runInContext('var group={id:"run",catalogMeta:{lam:"seg-1"}};function rp(e){return '+JSON.stringify(point)+'}',context);
  vm.runInContext(read('recorte.js'),context,{filename:sourcePath('recorte.js')});
@@ -73,4 +78,25 @@ test('a map whose size cannot be read is not cropped; no toolbar anchor still wo
  assert.equal(p.w.document.querySelector('.toolbar').lastElementChild.id,'recorteBtn');
  p.r.reduced({url:MAP,w:100,h:50});await p.r.pick([1,1]);
  assert.equal(p.r.info(),null);assert.match(p.calls.msg.at(-1),/size could not be read/);assert.equal(p.calls.show,0);
+});
+
+test('static crops default to 6144 px and keep legacy 2048 px mask keys',async()=>{
+ const p=await page({staticMode:true,dims:{body:{w:50000,h:25000}},point:[50,25]});
+ try{
+  p.r.reduced({url:MAP,original:'https://example.org/map.tif',w:100,h:50});
+  p.r.choose();
+  const size=p.w.document.querySelector('[aria-label="Crop size"]');
+  assert.equal(size.value,'6144');
+  assert.equal(size.hidden,false);
+  await p.r.pick([50,25]);
+  assert.equal(p.r.info().ancho,6144);
+  assert.equal(p.r.info().alto,6144);
+  assert.match(p.r.key(),/,6144x6144$/);
+  p.r.state.crop=null;
+  p.r.choose();
+  size.value='2048';
+  await p.r.pick([50,25]);
+  assert.equal(p.r.info().ancho,2048);
+  assert.match(p.r.key(),/^\|r\d+,\d+$/);
+ }finally{p.w.close()}
 });

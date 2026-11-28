@@ -5,18 +5,20 @@
    "Whole map" goes back to the reduced view. viewer.js, corte.js, etiquetar.js and etiq_herramientas.js read the
    window through window.recorteVista. */
 (function(){
- const staticViewer=window.VISOR_STATIC, SIZE=staticViewer?2048:8192,$id=id=>document.getElementById(id);
+ const staticViewer=window.VISOR_STATIC, cropSizes=[6144,4096,2048],$id=id=>document.getElementById(id);
+ let cropSize;
  const state={crop:null,reduced:null,picking:false,down:null};
  const lam=()=>typeof group!=='undefined'&&group&&(group.catalogMeta&&group.catalogMeta.lam||group.id)||null;
  const say=t=>{if(typeof msg==='function')msg(t)};
  const redraw=()=>{if(typeof show==='function')show(true)};
  function paintButton(){const b=$id('recorteBtn');if(!b)return;
   b.hidden=!state.crop&&!state.reduced;b.classList.toggle('active',state.picking);b.setAttribute('aria-pressed',String(state.picking));
+  if(cropSize)cropSize.hidden=!state.picking||!state.reduced;
   b.textContent=state.crop?'Whole map':state.picking?'Click the map…':'Label a crop'}
  /* full-map pixel window around a click on the reduced view, snapped to a half-window grid: clicks near the same place
     reopen the same crop (and its saved mask) instead of a window a few pixels off */
- function windowAt(p,full,reduced){const w=Math.min(SIZE,full.w),h=Math.min(SIZE,full.h),
-   at=(v,size,total)=>Math.max(0,Math.min(total-size,Math.round((v-size/2)/(SIZE/2))*(SIZE/2)));
+ function windowAt(p,full,reduced,size=staticViewer?cropSizes[0]:8192){const w=Math.min(size,full.w),h=Math.min(size,full.h),
+   at=(v,length,total)=>Math.max(0,Math.min(total-length,Math.round((v-length/2)/(size/2))*(size/2)));
   return {x:at(p[0]*full.w/reduced.w,w,full.w),y:at(p[1]*full.h/reduced.h,h,full.h),ancho:w,alto:h,ancho_mapa:full.w,alto_mapa:full.h}}
  function choose(){
   state.picking=!state.picking;paintButton();
@@ -25,7 +27,7 @@
  }
  async function pick(p){
   const r=state.reduced;state.picking=false;paintButton();if(!r)return;
-  const owner=group;
+  const owner=group, size=cropSize?Number(cropSize.value):undefined;
   if(staticViewer&&(p[0]<0||p[0]>=r.w||p[1]<0||p[1]>=r.h)){choose();return}
   try{
    let full;
@@ -38,7 +40,7 @@
    if(!full||!(full.w>0&&full.h>0))throw new Error('the map size could not be read');
    if(staticViewer&&Math.abs(r.w/r.h-full.w/full.h)/(full.w/full.h)>.03)
     throw new Error('the preview does not match the original grid');
-   state.crop={...windowAt(p,full,r),lam:lam(),...(staticViewer?{original:r.original}:{})};
+   state.crop={...windowAt(p,full,r,size),lam:lam(),...(staticViewer?{original:r.original}:{})};
    say('Loading a full-resolution crop…');redraw();
    if(staticViewer)modoEtiq(true);
   }catch(error){
@@ -52,6 +54,12 @@
   const button=document.createElement('button');button.id='recorteBtn';button.hidden=true;
   button.title='Label a full-resolution window of a map too large to label whole';
   const anchor=$id('download');if(anchor)anchor.parentNode.insertBefore(button,anchor);else document.querySelector('.toolbar').appendChild(button);
+  if(staticViewer){
+   cropSize=document.createElement('select');
+   cropSize.setAttribute('aria-label','Crop size');
+   for(const size of cropSizes)cropSize.add(new Option(size+' × '+size+' px',size));
+   button.after(cropSize);
+  }
   button.addEventListener('click',()=>{if(state.crop){state.crop=null;redraw();return}choose()});
   const vp=$id('viewport');
   /* document capture runs before viewer.js's own capture listener on #viewport, which stops the event while labeling waits
@@ -71,7 +79,13 @@
   /* only maps of the cropped segment (other models in compare panes too), never those of other segments */
   query:frame=>state.crop&&String(frame||'').includes('/segments/'+state.crop.lam+'/')?'&recorte='+[state.crop.x,state.crop.y,state.crop.ancho,state.crop.alto].join(','):'',
   /* canvas key part, placed before |c<depth> so the depth-stripping owner check (vetoGuardado) still matches */
-  key:()=>state.crop?'|r'+state.crop.x+','+state.crop.y:'',
+  key:()=>{
+   const crop=state.crop;if(!crop)return '';
+   const key='|r'+crop.x+','+crop.y;
+   // Keep existing 2048-pixel drafts under their original keys.
+   return staticViewer&&Math.max(crop.ancho,crop.alto)>2048
+    ?key+','+crop.ancho+'x'+crop.alto:key;
+  },
   info:()=>state.crop?{x:state.crop.x,y:state.crop.y,ancho:state.crop.ancho,alto:state.crop.alto,ancho_mapa:state.crop.ancho_mapa,alto_mapa:state.crop.alto_mapa}:null,
   title:()=>state.crop?' · crop at '+state.crop.x+', '+state.crop.y+' of '+state.crop.ancho_mapa+' × '+state.crop.alto_mapa:'',
   ready:init()};
