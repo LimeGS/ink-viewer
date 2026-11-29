@@ -80,21 +80,29 @@ test('a map whose size cannot be read is not cropped; no toolbar anchor still wo
  assert.equal(p.r.info(),null);assert.match(p.calls.msg.at(-1),/size could not be read/);assert.equal(p.calls.show,0);
 });
 
-test('static crops default to 6144 px and keep legacy 2048 px mask keys',async()=>{
+test('static crops accept rectangular dimensions and keep legacy 2048 px mask keys',async()=>{
  const p=await page({staticMode:true,dims:{body:{w:50000,h:25000}},point:[50,25]});
  try{
   p.r.reduced({url:MAP,original:'https://example.org/map.tif',w:100,h:50});
   p.r.choose();
-  const size=p.w.document.querySelector('[aria-label="Crop size"]');
-  assert.equal(size.value,'6144');
-  assert.equal(size.hidden,false);
+  const [width,height]=p.w.document.querySelectorAll('input[type="number"]');
+  assert.equal(width.value,'6144');
+  assert.equal(height.value,'6144');
+  assert.equal(width.closest('span').hidden,false);
+  width.value='6145';
   await p.r.pick([50,25]);
-  assert.equal(p.r.info().ancho,6144);
-  assert.equal(p.r.info().alto,6144);
-  assert.match(p.r.key(),/,6144x6144$/);
+  assert.equal(p.r.info(),null);
+  assert.equal(p.r.state.picking,true);
+  width.value='1701';height.value='1153';
+  await p.r.pick([50,25]);
+  assert.equal(p.r.info().ancho,1701);
+  assert.equal(p.r.info().alto,1153);
+  assert(Number.isInteger(p.r.info().x));
+  assert(Number.isInteger(p.r.info().y));
+  assert.match(p.r.key(),/,1701x1153$/);
   p.r.state.crop=null;
   p.r.choose();
-  size.value='2048';
+  width.value=height.value='2048';
   await p.r.pick([50,25]);
   assert.equal(p.r.info().ancho,2048);
   assert.match(p.r.key(),/^\|r\d+,\d+$/);
