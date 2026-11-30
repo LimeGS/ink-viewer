@@ -17,6 +17,30 @@
   input.type = 'text'; input.value = modes.value === 'custom' ? source : '';
   input.setAttribute('aria-label', 'Custom HTTP or S3 path'); input.placeholder = 'https://… or s3://…';
   open.textContent = 'Open'; picker.className = 'staticSource'; picker.append(modes, input, open); header.append(picker);
+  // Fingerprinting protection (Brave Shields, Firefox resistFingerprinting) noises canvas readback, which corrupts
+  // the mask classes the viewer reads back to download or upload. Say so instead of saving altered masks silently.
+  if (!canvasReadbackIsExact()) {
+    const warning = document.createElement('span');
+    warning.className = 'staticWarning'; warning.setAttribute('role', 'alert');
+    warning.style.cssText = 'color:#ffb4a8;font-size:12px;margin-left:12px';
+    warning.textContent = 'This browser alters canvas pixels (fingerprinting protection, e.g. Brave Shields). ' +
+      'Masks you download or upload may be corrupted: allow fingerprinting for this site to label.';
+    header.append(warning);
+  }
+  function canvasReadbackIsExact() {
+    try {
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (!ctx) return true;
+      const probe = ctx.createImageData(16, 16);
+      for (let i = 0; i < probe.data.length; i += 4) {
+        probe.data[i] = probe.data[i + 1] = probe.data[i + 2] = (i / 4 * 37) & 255; probe.data[i + 3] = 255;
+      }
+      ctx.putImageData(probe, 0, 0);
+      const back = ctx.getImageData(0, 0, 16, 16).data;
+      return back.every((value, i) => value === probe.data[i]);
+    } catch { return true; }
+  }
   function updatePicker() {
     const custom = modes.value === 'custom';
     input.hidden = open.hidden = !custom; input.required = custom;

@@ -1470,15 +1470,16 @@ addEventListener(window.VISOR_STATIC?.readyEvent || 'DOMContentLoaded',()=>{
    const revision=window.revisionMascara(target.info);
    const response=await fetch(url,{credentials:'omit'});
    if(!response.ok)throw new Error('Could not load the published label (HTTP '+response.status+').');
-   const pixels=await leerPngMascara(await response.blob(),target.w,target.h);
+   /* Read the class values from the PNG bytes: canvas readback is noised by fingerprinting protection (Brave). */
+   const label=await decodeGreyPng(await response.arrayBuffer());
+   if(label.w!==target.w||label.h!==target.h)throw new Error('mask dimensions must match exactly: '+target.w+'x'+target.h);
    if(!window.annotationImageReady()||url!==window.VISOR_STATIC.publishedLabel||!destinoVigente(target)||
       revision!==window.revisionMascara(target.info))
     throw new Error('The active label changed during loading. Try again on the current label.');
    const out=new ImageData(target.w,target.h);
-   for(let i=0;i<pixels.data.length;i+=4){
-    const value=pixels.data[i];
-    if(pixels.data[i+3]!==255||pixels.data[i+1]!==value||pixels.data[i+2]!==value||![0,1,2,255].includes(value))
-     throw new Error('Unexpected class in the published label.');
+   for(let k=0,i=0;k<label.data.length;k++,i+=4){
+    const value=label.data[k];
+    if(![0,1,2,255].includes(value))throw new Error('Unexpected class in the published label.');
     if(value===0||value===1){out.data.set(value===1?COLOR.tinta:COLOR.no,i);out.data[i+3]=255}
    }
    if(reemplazarMascara(out,target))msg('Published label loaded. Undo restores the previous mask.');
