@@ -3,24 +3,37 @@ self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 const labelPath = new URL('ink-label.png', self.registration.scope).href;
 const rasterPath = new URL('tiff.png', self.registration.scope).href;
+const ctPath = new URL('ink-ct.png', self.registration.scope).href;
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
   const path = url.origin + url.pathname;
-  const render = path === labelPath ? renderLabel : path === rasterPath ? renderTiff : null;
+  const render = path === labelPath ? renderLabel : path === rasterPath ? renderTiff : path === ctPath ? renderCT : null;
   if (render) event.respondWith(render(url).catch(error => new Response(error.message, {status: 422})));
 });
+
+const inkLabelsRoot = '/datasets/vincentl065/herculaneum-ink-labels/resolve/';
+// Above this a whole-segment entry (machine_1um, up to ~50 Mpx) is shown reduced, browse only.
+const maxNativePixels = 16e6;
 
 // Published label PNGs encode four categorical values nearly indistinguishable in greyscale.
 async function renderLabel(url) {
   const src = new URL(url.searchParams.get('src'));
-  if (src.origin !== 'https://huggingface.co' || !src.pathname.startsWith('/datasets/vincentl065/herculaneum-ink-labels/resolve/') ||
+  if (src.origin !== 'https://huggingface.co' || !src.pathname.startsWith(inkLabelsRoot) ||
       !/\/labels\/style_[A-D]\.png$/.test(src.pathname)) throw Error('Invalid label URL');
   const response = await fetch(src, {credentials: 'omit'});
   if (!response.ok) throw Error('Label HTTP ' + response.status);
-  const image = await createImageBitmap(await response.blob(), {colorSpaceConversion: 'none'});
+  const blob = await response.blob();
+  let image = await createImageBitmap(blob, {colorSpaceConversion: 'none'});
+  if (image.width * image.height > maxNativePixels) {
+    // Nearest-neighbour reduction keeps the four classes; the page marks this view browse only.
+    const factor = Math.ceil(Math.sqrt(image.width * image.height / maxNativePixels));
+    const resizeWidth = Math.max(1, Math.floor(image.width / factor));
+    const resizeHeight = Math.max(1, Math.floor(image.height / factor));
+    image.close();
+    image = await createImageBitmap(blob, {colorSpaceConversion: 'none', resizeWidth, resizeHeight, resizeQuality: 'pixelated'});
+  }
   try {
-    if (image.width * image.height > 16e6) throw Error('Label is too large');
     const canvas = new OffscreenCanvas(image.width, image.height), ctx = canvas.getContext('2d');
     ctx.drawImage(image, 0, 0);
     const pixels = ctx.getImageData(0, 0, image.width, image.height);
@@ -33,6 +46,63 @@ async function renderLabel(url) {
     ctx.putImageData(pixels, 0, 0);
     return new Response(await canvas.convertToBlob({type: 'image/png'}), {headers: {'Content-Type': 'image/png'}});
   } finally { image.close(); }
+}
+
+const maxCtChunks = 64;
+const maxCtChunkBytes = 8 * 1024 * 1024;
+async function readJSON(src, optional = false) {
+  const response = await fetch(src, {credentials: 'omit'});
+  if (optional && response.status === 404) return null;
+  if (!response.ok) throw Error('CT HTTP ' + response.status);
+  return response.json();
+}
+
+// One CT surface layer of an ink-label entry, decoded from its layers.zarr (zarr v2, uint8, blosc or raw chunks).
+async function renderCT(url) {
+  const src = new URL(url.searchParams.get('src'));
+  if (src.origin !== 'https://huggingface.co' || !src.pathname.startsWith(inkLabelsRoot) ||
+      !src.pathname.endsWith('/layers.zarr/') || src.search || src.hash) throw Error('Invalid CT URL');
+  const meta = await readJSON(new URL('.zarray', src));
+  const {shape, chunks, compressor} = meta;
+  if (meta.zarr_format !== 2 || meta.dtype !== '|u1' || (meta.order && meta.order !== 'C') || meta.filters ||
+      shape?.length !== 3 || chunks?.length !== 3 || ![...shape, ...chunks].every(Number.isSafeInteger) ||
+      chunks.some(c => c < 1) || (compressor && compressor.id !== 'blosc')) throw Error('Unsupported layers.zarr format');
+  const [layers, h, w] = shape, [cl, ch, cw] = chunks;
+  const across = Math.ceil(w / cw), down = Math.ceil(h / ch);
+  if (w * h > maxNativePixels || across * down > maxCtChunks)
+    throw Error(`This entry is a whole segment (${w} × ${h} px), too large to decode its CT in the browser.`);
+  let layer = Number(url.searchParams.get('layer') ?? NaN);
+  if (!Number.isInteger(layer)) {
+    const attrs = await readJSON(new URL('.zattrs', src), true);
+    layer = Number.isInteger(attrs?.surface_layer_in_this_array) ? attrs.surface_layer_in_this_array : Math.floor(layers / 2);
+  }
+  if (layer < 0 || layer >= layers) throw Error('CT layer is outside layers.zarr');
+  const codec = compressor ? new InkBlosc() : null, sep = meta.dimension_separator || '.';
+  const kc = Math.floor(layer / cl), plane = (layer % cl) * ch * cw;
+  const out = new Uint8Array(w * h).fill(Number.isInteger(meta.fill_value) ? meta.fill_value : 0);
+  const keys = [];
+  for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) keys.push([y, x]);
+  async function copyChunk([y, x]) {
+    const response = await fetch(new URL([kc, y, x].join(sep), src), {credentials: 'omit'});
+    if (response.status === 404) return; // missing chunk: fill value
+    if (!response.ok) throw Error('CT HTTP ' + response.status);
+    if (Number(response.headers.get('Content-Length')) > maxCtChunkBytes) throw Error('CT chunk exceeds the browser limit');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length > maxCtChunkBytes) throw Error('CT chunk exceeds the browser limit');
+    const raw = codec ? await codec.decode(bytes) : bytes;
+    if (raw.length !== cl * ch * cw) throw Error('Unexpected CT chunk size');
+    const rows = Math.min(ch, h - y * ch), cols = Math.min(cw, w - x * cw);
+    for (let r = 0; r < rows; r++)
+      out.set(raw.subarray(plane + r * cw, plane + r * cw + cols), (y * ch + r) * w + x * cw);
+  }
+  for (let next = 0; next < keys.length;) await Promise.all(keys.slice(next, next += 6).map(copyChunk));
+  const canvas = new OffscreenCanvas(w, h), ctx = canvas.getContext('2d'), pixels = ctx.createImageData(w, h);
+  for (let i = 0, j = 0; i < out.length; i++, j += 4) {
+    pixels.data[j] = pixels.data[j + 1] = pixels.data[j + 2] = out[i];
+    pixels.data[j + 3] = 255;
+  }
+  ctx.putImageData(pixels, 0, 0);
+  return new Response(await canvas.convertToBlob({type: 'image/png'}), {headers: {'Content-Type': 'image/png'}});
 }
 
 const maxTiffBytes = 32 * 1024 * 1024;
@@ -137,4 +207,4 @@ async function renderTiff(url) {
   ctx.putImageData(pixels, 0, 0);
   return new Response(await canvas.convertToBlob({type: 'image/png'}), {headers: {'Content-Type': 'image/png'}});
 }
-importScripts('./geotiff.js' + self.location.search);
+importScripts('./geotiff.js' + self.location.search, './blosc.js' + self.location.search);

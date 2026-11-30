@@ -176,7 +176,7 @@ function show(reset=false){if(!group)return;if(globalThis.recorteVista)globalThi
  if(staticMap?.preview){loader.reduced=true;loader.onload=reduced}
  loader.onerror=()=>{if(token!==request)return;if(globalThis.recorteVista&&globalThis.recorteVista.failed())return show(true);
   if(/\.tiff?$/i.test(dir||'')&&!loader.reduced&&(!staticMap||staticMap.fallback)){loader.reduced=true;$('notice').textContent='Too large for full resolution: loading a reduced view…';loader.onload=reduced;if(staticMap)VISOR_STATIC.setReduced(true,!!VISOR_STATIC.cropTarget);loader.src=mapUrl(dir,$('contrast').value,4);return}
-  if(staticMap){cargandoOff();im.hidden=true;$('download').href=staticMap.original;$('notice').textContent='Cannot display this map. Check browser access (CORS), or open the original file.';return}
+  if(staticMap){cargandoOff();im.hidden=true;$('download').href=staticMap.original;$('notice').textContent='Cannot display this map. Check browser access (CORS), or open the original file.';VISOR_STATIC.explainError?.(url).then(t=>{if(t&&token===request)$('notice').textContent=t},()=>{});return}
   cargandoOff();im.hidden=true;$('notice').textContent='Could not load the image. Change the centre or try again.';$('download').removeAttribute('href')};loader.src=url;
 }
 /* multi-rollo (29-sep): all selection paths switch context without unloading the viewer. */

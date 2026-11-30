@@ -227,8 +227,10 @@
     const labelLegend = document.createElement('span');
     if (labels) {
       style = document.createElement('select'); style.setAttribute('aria-label', 'Ink-label view');
+      if (decode) style.add(new Option('CT + label mask', 'ct'));
       style.add(new Option('CT + labels A / C', 'preview'));
       if (decode) for (const name of ['A', 'B', 'C', 'D']) style.add(new Option('Label style ' + name, name));
+      style.value = decode ? 'ct' : 'preview';
       style.onchange = () => show(true);
       entryLink = document.createElement('a'); entryLink.textContent = 'Dataset files ↗';
       entryLink.target = '_blank'; entryLink.rel = 'noopener';
@@ -239,7 +241,49 @@
       document.querySelector('footer')?.append(labelLegend, credit);
     }
     function labelURL(frame) {
-      return style.value === 'preview' ? frame : new URL('labels/style_' + style.value + '.png', frame).href;
+      if (style.value === 'preview') return frame;
+      return new URL('labels/style_' + (style.value === 'ct' ? 'A' : style.value) + '.png', frame).href;
+    }
+    // Entry sizes come from layers.zarr/.zarray (the label PNGs share its grid); whole segments exceed the browser budget.
+    const labelShapes = new Map(), maxNativePixels = 16e6;
+    function labelShape(frame) {
+      const folder = new URL('./', frame).href;
+      if (!labelShapes.has(folder)) {
+        labelShapes.set(folder, null);
+        fetch(new URL('layers.zarr/.zarray', folder), {credentials: 'omit'})
+          .then(response => response.ok ? response.json() : null)
+          .then(meta => {
+            const [, h, w] = meta?.shape || [];
+            if (!(w > 0 && h > 0)) return;
+            labelShapes.set(folder, {w, h});
+            if (w * h > maxNativePixels && selectedLabel === folder) show(true);
+          })
+          .catch(() => {});
+      }
+      return labelShapes.get(folder);
+    }
+    let selectedLabel = null, autoMask = 0;
+    // CT + label mask: open labeling and bring in published style A once the CT and an empty mask are ready.
+    function loadMaskWhenReady(folder) {
+      const token = ++autoMask;
+      (async () => {
+        let opened = false;
+        for (let tries = 0; tries < 900 && token === autoMask && selectedLabel === folder; tries++) {
+          await new Promise(done => setTimeout(done, 200));
+          if (token !== autoMask || style.value !== 'ct' || VISOR_STATIC.reduced) return;
+          if (!etiqOn) {
+            if (opened) return; // the user closed labeling
+            if (document.getElementById('map')?.naturalWidth) { modoEtiq(true); opened = true; }
+            continue;
+          }
+          opened = true;
+          if (!window.annotationImageReady?.()) continue;
+          if (window.mascaraVacia?.() && VISOR_STATIC.importPublishedLabel) {
+            try { await VISOR_STATIC.importPublishedLabel(); } catch (error) { window.msg?.(error.message); }
+          }
+          return;
+        }
+      })();
     }
     function tiffRoute(original, scale = 1) {
       const route = new URL('tiff.png', page);
@@ -261,6 +305,13 @@
         }
       },
       cropTarget: null,
+      // The raster worker answers 422 with the reason; an <img> error alone cannot tell it from CORS.
+      async explainError(url) {
+        const route = new URL(url, page);
+        if (route.origin !== page.origin || !/\/(?:ink-ct|ink-label|tiff)\.png$/.test(route.pathname)) return null;
+        const response = await fetch(route, {credentials: 'omit'});
+        return response.status === 422 ? 'Cannot display this map: ' + await response.text() : null;
+      },
       async cropDimensions(original) {
         const route = tiffRoute(original);
         route.searchParams.set('mode', 'dimensions');
@@ -280,14 +331,24 @@
       },
       select(frame, contrast) {
         if (labels) {
-          const overview = style.value === 'preview';
-          entryLink.href = new URL('./', frame).href.replace('/resolve/main/', '/tree/main/');
-          labelLegend.textContent = overview ? '' : 'Yellow: ink · blue: background · grey: ignore · black: outside. ';
-          document.getElementById('download').textContent = overview ? 'Open comparison ↗' : 'Open raw label ↗';
+          const folder = new URL('./', frame).href, mode = style.value;
+          const shape = mode === 'preview' ? null : labelShape(frame);
+          const whole = !!shape && shape.w * shape.h > maxNativePixels;
+          const overview = mode === 'preview' || whole;
+          if (selectedLabel !== folder) autoMask++;
+          selectedLabel = folder;
+          entryLink.href = folder.replace('/resolve/main/', '/tree/main/');
+          labelLegend.textContent = mode === 'preview' ? '' : mode === 'ct' && !whole
+            ? 'CT surface layer · mask from label style A: green ink · red background. '
+            : 'Yellow: ink · blue: background · grey: ignore · black: outside. ';
+          document.getElementById('download').textContent = mode === 'preview' ? 'Open comparison ↗' : 'Open raw label ↗';
           this.publishedLabel = overview ? null : labelURL(frame);
-          this.setReduced(overview, decode);
-          return {original: labelURL(frame), preview: overview,
-            caption: 'Published comparison · CT | label A | label C'};
+          this.setReduced(overview, decode && !whole);
+          if (mode === 'ct' && !whole) loadMaskWhenReady(folder);
+          return {original: labelURL(frame), preview: overview, caption: whole
+            ? `Whole segment (${shape.w} × ${shape.h} px): label style A reduced, browse only. ` +
+              'To label it, run the viewer locally with --source ink-labels.'
+            : 'Published comparison · CT | label A | label C'};
         }
         const original = image(frame, contrast), tiff = /\.tiff?$/i.test(new URL(original).pathname);
         if (selectedURL !== original) {
@@ -307,6 +368,11 @@
       mapUrl(frame, contrast, scale) {
         if (labels) {
           if (scale || style.value === 'preview') return frame;
+          const shape = labelShape(frame);
+          if (style.value === 'ct' && !(shape && shape.w * shape.h > maxNativePixels)) {
+            const ct = new URL('ink-ct.png', page);
+            ct.searchParams.set('src', new URL('layers.zarr/', frame).href); return ct.href;
+          }
           const url = new URL('ink-label.png', page);
           url.searchParams.set('src', labelURL(frame)); return url.href;
         }

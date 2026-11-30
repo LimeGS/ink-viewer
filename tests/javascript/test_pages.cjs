@@ -20,6 +20,7 @@ async function open(source, files, version, decoder = false) {
     const url = new URL(target, page);
     assert(!url.pathname.startsWith('/api/'));
     const body = files[url.href];
+    if (body instanceof Response) return body.clone();
     if (typeof body === 'string') return new Response(body, {headers: {'Content-Type':'application/xml'}});
     return Object.hasOwn(files, url.href) ? Response.json(body) : new Response(null, {status: 404});
   };
@@ -142,6 +143,8 @@ test('Label switches the published comparison to the native style A grid', async
   const w = await open('ink-labels', {[page + 'ink-labels.json']: {root, entries}}, undefined, true);
   try {
     const viewer = w.VISOR_STATIC, button = w.document.querySelector('#etiq');
+    const style = w.document.querySelector('select[aria-label="Ink-label view"]');
+    style.value = 'preview';
     w.show = () => viewer.select(preview, 'fixed');
     assert.equal(viewer.select(preview, 'fixed').preview, true);
     assert.equal(button.disabled, false);
@@ -150,5 +153,54 @@ test('Label switches the published comparison to the native style A grid', async
     const label = new URL('labels/style_A.png', preview).href;
     assert.equal(viewer.publishedLabel, label);
     assert.equal(new URL(viewer.mapUrl(preview, 'fixed')).searchParams.get('src'), label);
+  } finally { w.close(); }
+});
+
+test('with a decoder the collection opens on the CT layer with style A as the mask', async () => {
+  const preview = 'https://huggingface.co/datasets/test/resolve/main/entry/preview.jpg';
+  const w = await open('ink-labels', {[page + 'ink-labels.json']: {root, entries}}, undefined, true);
+  try {
+    const viewer = w.VISOR_STATIC, style = w.document.querySelector('select[aria-label="Ink-label view"]');
+    assert.deepEqual(Array.from(style.options, o => o.value), ['ct', 'preview', 'A', 'B', 'C', 'D']);
+    assert.equal(style.value, 'ct');
+    w.show = () => viewer.select(preview, 'fixed');
+    assert.equal(viewer.select(preview, 'fixed').preview, false);
+    assert.equal(w.document.querySelector('#etiq').disabled, false);
+    assert.equal(viewer.publishedLabel, new URL('labels/style_A.png', preview).href);
+    const ct = new URL(viewer.mapUrl(preview, 'fixed'));
+    assert.equal(ct.href.split('?')[0], page + 'ink-ct.png');
+    assert.equal(ct.searchParams.get('src'), new URL('layers.zarr/', preview).href);
+    assert.equal(viewer.mapUrl(preview, 'fixed', 8), preview);
+  } finally { w.close(); }
+});
+
+test('whole-segment entries fall back to a reduced, browse-only label with the reason', async () => {
+  const preview = 'https://huggingface.co/datasets/test/resolve/main/big/preview.jpg';
+  const zarray = new URL('layers.zarr/.zarray', preview).href;
+  const w = await open('ink-labels', {[page + 'ink-labels.json']: {root, entries},
+    [zarray]: {zarr_format: 2, shape: [21, 7280, 6800], chunks: [21, 256, 256], dtype: '|u1'}}, undefined, true);
+  try {
+    const viewer = w.VISOR_STATIC;
+    let shown = 0;
+    w.show = () => { shown++; };
+    assert.equal(viewer.select(preview, 'fixed').preview, false);
+    await new Promise(done => setTimeout(done, 20));
+    assert.equal(shown, 1);
+    const map = viewer.select(preview, 'fixed');
+    assert.equal(map.preview, true);
+    assert.match(map.caption, /Whole segment \(6800 × 7280 px\)/);
+    assert.equal(viewer.publishedLabel, null);
+    assert(w.document.querySelector('#etiq').disabled);
+    assert.equal(new URL(viewer.mapUrl(preview, 'fixed')).href.split('?')[0], page + 'ink-label.png');
+  } finally { w.close(); }
+});
+
+test('a decoder error explains itself instead of blaming CORS', async () => {
+  const route = page + 'ink-ct.png?src=x';
+  const w = await open('ink-labels', {[page + 'ink-labels.json']: {root, entries},
+    [route]: new Response('This entry is a whole segment', {status: 422})}, undefined, true);
+  try {
+    assert.equal(await w.VISOR_STATIC.explainError(route), 'Cannot display this map: This entry is a whole segment');
+    assert.equal(await w.VISOR_STATIC.explainError('https://elsewhere.example/ink-ct.png'), null);
   } finally { w.close(); }
 });

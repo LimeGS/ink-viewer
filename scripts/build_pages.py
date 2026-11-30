@@ -50,6 +50,22 @@ def build(out, metadata, label_rows):
         cwd=ROOT,
         check=True,
     )
+    # The raster worker decodes the ink-label CT layers (blosc + zstd) with numcodecs' WebAssembly build.
+    numcodecs = ROOT / "node_modules/numcodecs"
+    shutil.copyfile(numcodecs / "LICENSE", out / "LICENSE-numcodecs.txt")
+    subprocess.run(
+        [
+            str(ROOT / "node_modules/.bin/esbuild"),
+            "static/blosc-codec.js",
+            "--bundle",
+            "--format=iife",
+            "--minify",
+            "--legal-comments=linked",
+            f"--outfile={out.resolve() / 'blosc.js'}",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
     for name in ("LICENSE", "LICENSE-Inter.txt"):
         shutil.copyfile(ROOT / name, out / name)
     browser = [
@@ -81,6 +97,7 @@ def build(out, metadata, label_rows):
         "viewer-static.js",
         "raster-worker.js",
         "geotiff.js",
+        "blosc.js",
         "mask-hub.js",
         "css/mask-panel.css",
         "css/responsive.css",
