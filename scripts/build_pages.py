@@ -31,6 +31,7 @@ def build(out, metadata, label_rows):
         shutil.copytree(WEB_ROOT / name, out / name, dirs_exist_ok=True)
     shutil.copyfile(ROOT / "static/pages.js", out / "pages.js")
     shutil.copyfile(ROOT / "static/raster-worker.js", out / "raster-worker.js")
+    shutil.copyfile(ROOT / "static/png-grey.js", out / "png-grey.js")
     codec = ROOT / "node_modules/geotiff"
     shutil.copyfile(codec / "dist-browser/geotiff.js", out / "geotiff.js")
     shutil.copyfile(codec / "LICENSE", out / "LICENSE-geotiff.txt")
@@ -75,6 +76,7 @@ def build(out, metadata, label_rows):
     ]
     scripts = ["rollo_visor.js", "etiquetar.js", "etiq_vc3d.js", "viewer.js", *browser]
     viewer_scripts = [(WEB_ROOT / "js" / name).read_text() for name in scripts]
+    viewer_scripts.append((ROOT / "static/png-grey.js").read_text())
     viewer_scripts.append((ROOT / "static/mask-panel.js").read_text())
     (out / "viewer-static.js").write_text("\n;\n".join(viewer_scripts), encoding="utf-8")
     shutil.copyfile(ROOT / "static/mask-panel.css", out / "css/mask-panel.css")
@@ -98,6 +100,7 @@ def build(out, metadata, label_rows):
         "raster-worker.js",
         "geotiff.js",
         "blosc.js",
+        "png-grey.js",
         "mask-hub.js",
         "css/mask-panel.css",
         "css/responsive.css",

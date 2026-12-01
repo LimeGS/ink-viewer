@@ -204,3 +204,40 @@ test('a decoder error explains itself instead of blaming CORS', async () => {
     assert.equal(await w.VISOR_STATIC.explainError('https://elsewhere.example/ink-ct.png'), null);
   } finally { w.close(); }
 });
+
+test('png-grey decodes label classes from the PNG bytes, without a canvas', async () => {
+  const zlib = require('node:zlib');
+  const {decodeGreyPng} = require('../../static/png-grey.js');
+  const crc = buffer => { let c = ~0; for (const b of buffer) { c ^= b; for (let k = 0; k < 8; k++) c = c >>> 1 ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+  const chunk = (type, data) => { const out = Buffer.alloc(12 + data.length); out.writeUInt32BE(data.length);
+    out.write(type, 4); data.copy(out, 8); out.writeUInt32BE(crc(out.subarray(4, 8 + data.length)), 8 + data.length); return out; };
+  const w = 4, h = 3, values = [0, 1, 2, 255, 1, 1, 0, 2, 255, 255, 0, 1];
+  // Row filters 0 (none), 2 (up) and 1 (sub) exercise the unfiltering.
+  const rows = [[0, ...values.slice(0, 4)], [2, ...values.slice(4, 8).map((v, x) => (v - values[x]) & 255)],
+    [1, ...values.slice(8, 12).map((v, x) => (v - (x ? values[8 + x - 1] : 0)) & 255)]];
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8;
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(Buffer.from(rows.flat()))), chunk('IEND', Buffer.alloc(0))]);
+  const label = await decodeGreyPng(png);
+  assert.deepEqual([label.w, label.h, Array.from(label.data)], [w, h, values]);
+  ihdr[9] = 2; // RGB: refused rather than misread
+  await assert.rejects(decodeGreyPng(Buffer.concat([png.subarray(0, 8), chunk('IHDR', ihdr), png.subarray(33)])));
+});
+
+test('a browser that noises canvas readback gets a visible warning', async () => {
+  const html = '<header><span id="count"></span></header><footer><span id="title"></span></footer><div id="notice"></div><button id="etiq"></button><a id="download"></a>';
+  const dom = new JSDOM(html, {url: page + '?source=ink-labels', runScripts: 'outside-only'});
+  const w = dom.window;
+  w.HTMLCanvasElement.prototype.getContext = () => ({
+    createImageData: (cw, ch) => ({data: new Uint8ClampedArray(cw * ch * 4)}),
+    putImageData() {},
+    getImageData: (x, y, cw, ch) => ({data: new Uint8ClampedArray(cw * ch * 4).fill(3)}),
+  });
+  w.fetch = async target => new URL(target, page).href === page + 'ink-labels.json'
+    ? Response.json({root, entries}) : new Response(null, {status: 404});
+  w.OFFICIAL_FRAME = /^$/; w.etiqOn = false; w.previewOf = () => null;
+  await w.eval(bootstrap);
+  try {
+    assert.match(w.document.querySelector('header .staticWarning').textContent, /alters canvas pixels/);
+  } finally { w.close(); }
+});

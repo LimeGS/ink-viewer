@@ -23,29 +23,24 @@ async function renderLabel(url) {
       !/\/labels\/style_[A-D]\.png$/.test(src.pathname)) throw Error('Invalid label URL');
   const response = await fetch(src, {credentials: 'omit'});
   if (!response.ok) throw Error('Label HTTP ' + response.status);
-  const blob = await response.blob();
-  let image = await createImageBitmap(blob, {colorSpaceConversion: 'none'});
-  if (image.width * image.height > maxNativePixels) {
-    // Nearest-neighbour reduction keeps the four classes; the page marks this view browse only.
-    const factor = Math.ceil(Math.sqrt(image.width * image.height / maxNativePixels));
-    const resizeWidth = Math.max(1, Math.floor(image.width / factor));
-    const resizeHeight = Math.max(1, Math.floor(image.height / factor));
-    image.close();
-    image = await createImageBitmap(blob, {colorSpaceConversion: 'none', resizeWidth, resizeHeight, resizeQuality: 'pixelated'});
-  }
-  try {
-    const canvas = new OffscreenCanvas(image.width, image.height), ctx = canvas.getContext('2d');
-    ctx.drawImage(image, 0, 0);
-    const pixels = ctx.getImageData(0, 0, image.width, image.height);
-    const colors = {0: [48, 86, 120], 1: [255, 216, 64], 2: [163, 163, 163], 255: [10, 10, 10]};
-    for (let i = 0; i < pixels.data.length; i += 4) {
-      const color = colors[pixels.data[i]];
+  // Decoded from the PNG bytes, not through a canvas: fingerprinting protection (Brave) noises canvas readback.
+  const label = await decodeGreyPng(await response.arrayBuffer());
+  // Nearest-neighbour reduction keeps the four classes; the page marks whole segments browse only.
+  const factor = Math.max(1, Math.ceil(Math.sqrt(label.w * label.h / maxNativePixels)));
+  const width = Math.max(1, Math.floor(label.w / factor)), height = Math.max(1, Math.floor(label.h / factor));
+  const canvas = new OffscreenCanvas(width, height), ctx = canvas.getContext('2d');
+  const pixels = ctx.createImageData(width, height);
+  const colors = {0: [48, 86, 120], 1: [255, 216, 64], 2: [163, 163, 163], 255: [10, 10, 10]};
+  for (let y = 0, j = 0; y < height; y++) {
+    const row = y * factor * label.w;
+    for (let x = 0; x < width; x++, j += 4) {
+      const color = colors[label.data[row + x * factor]];
       if (!color) throw Error('Unexpected label class');
-      pixels.data[i] = color[0]; pixels.data[i+1] = color[1]; pixels.data[i+2] = color[2];
+      pixels.data[j] = color[0]; pixels.data[j + 1] = color[1]; pixels.data[j + 2] = color[2]; pixels.data[j + 3] = 255;
     }
-    ctx.putImageData(pixels, 0, 0);
-    return new Response(await canvas.convertToBlob({type: 'image/png'}), {headers: {'Content-Type': 'image/png'}});
-  } finally { image.close(); }
+  }
+  ctx.putImageData(pixels, 0, 0);
+  return new Response(await canvas.convertToBlob({type: 'image/png'}), {headers: {'Content-Type': 'image/png'}});
 }
 
 const maxCtChunks = 64;
@@ -207,4 +202,5 @@ async function renderTiff(url) {
   ctx.putImageData(pixels, 0, 0);
   return new Response(await canvas.convertToBlob({type: 'image/png'}), {headers: {'Content-Type': 'image/png'}});
 }
-importScripts('./geotiff.js' + self.location.search, './blosc.js' + self.location.search);
+importScripts('./geotiff.js' + self.location.search, './blosc.js' + self.location.search,
+  './png-grey.js' + self.location.search);
