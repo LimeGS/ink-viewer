@@ -8,7 +8,7 @@
 
 By Leonel Wainer and Paulo Sergio Camillo. The visual front end of [ink-sdk](https://github.com/LimeGS/ink-sdk): run any of its ink models on a segment from the viewer, compare the maps side by side, and check a suspected letter against the CT before trusting it.
 
-Run on macOS, Linux or your own server with local, HTTP or S3 data. No GPU or cloud provider is required. Browse the maps the Vesuvius Challenge team publishes with no setup, or bring your own prepared dataset; maps, annotations, credentials and machine settings stay outside this repository.
+Run on macOS, Linux, Windows or your own server with local, HTTP or S3 data. No GPU or cloud provider is required. Browse the maps the Vesuvius Challenge team publishes with no setup, or bring your own prepared dataset; maps, annotations, credentials and machine settings stay outside this repository.
 
 ![The viewer browsing the official Vesuvius Challenge ink maps, read straight from the open-data bucket](docs/images/ui-overview.jpg)
 
@@ -55,7 +55,7 @@ INK_SDK_PYTHON=/path/to/ink-sdk/.venv/bin/python ink-viewer --source official --
 
 ## Quick start
 
-Requires **Python 3.10+**, Git, macOS or Linux, and a current browser with Canvas and IndexedDB support. Node.js is needed only for development tests.
+Requires **Python 3.10+**, Git, macOS, Linux or Windows, and a current browser with Canvas and IndexedDB support. Node.js is needed only for development tests.
 
 ```sh
 git clone https://github.com/LimeGS/ink-viewer.git
@@ -65,6 +65,22 @@ source .venv/bin/activate
 python -m pip install .
 ink-viewer --source /absolute/path/to/dataset
 ```
+
+<details>
+<summary><b>Windows (PowerShell, no WSL needed)</b></summary>
+
+```powershell
+git clone https://github.com/LimeGS/ink-viewer.git
+cd ink-viewer
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install .
+ink-viewer --source official
+```
+
+If PowerShell refuses to run `Activate.ps1`, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once. Saving annotation pairs uses directory links: with Developer Mode on they are symlinks, otherwise directory junctions, which need no administrator rights. The managed-release tool (`ink-viewer-deploy`) is aimed at Linux servers.
+
+</details>
 
 Open **[http://127.0.0.1:8797/all-gallery/index.html](http://127.0.0.1:8797/all-gallery/index.html)**. Keep the process running; stop it with `Ctrl+C`. `python -m ink_viewer` is an equivalent entry point.
 
