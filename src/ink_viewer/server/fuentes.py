@@ -153,7 +153,7 @@ class Fuente:
             return sorted(
                 (p.name, p.is_dir())
                 for p in directory.iterdir()
-                if not p.name.startswith(".") and not p.is_symlink()
+                if not p.name.startswith(".") and not portable.is_link(p)
             )
         if self.tipo == "http":
             raise ValueError(
@@ -490,12 +490,10 @@ class Fuente:
                 for target in targets:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     pending = target.parent / (".pair-" + uuid.uuid4().hex)
-                    pending.symlink_to(
-                        os.path.relpath(generation, target.parent), target_is_directory=True
-                    )
+                    portable.link_directory(pending, os.path.relpath(generation, target.parent))
                     temporary.append(pending)
                     archived = None
-                    if target.is_symlink():
+                    if portable.is_link(target):
                         old = os.readlink(target)
                     elif target.exists():
                         # Archive the intact legacy directory; a crash here loses an alias, never half a pair.
@@ -505,26 +503,26 @@ class Fuente:
                     else:
                         old = None
                     previous.append((target, old, archived))
-                    os.replace(pending, target)
+                    portable.replace_link(pending, target)
                     published.append(target)
                     fsync_ruta(target.parent, root)
             except Exception:
                 for target, old, archived in reversed(previous):
                     if archived:
-                        if target.is_symlink():
-                            target.unlink()
+                        if portable.is_link(target):
+                            portable.remove_link(target)
                         os.replace(archived, target)
                     elif old is not None:
                         pending = target.parent / (".pair-" + uuid.uuid4().hex)
-                        pending.symlink_to(old, target_is_directory=True)
+                        portable.link_directory(pending, old)
                         temporary.append(pending)
-                        os.replace(pending, target)
-                    elif target in published and target.is_symlink():
-                        target.unlink()
+                        portable.replace_link(pending, target)
+                    elif target in published and portable.is_link(target):
+                        portable.remove_link(target)
                     fsync_directorio(target.parent)
                 shutil.rmtree(generation)
                 raise
             finally:
                 for pending in temporary:
-                    if pending.is_symlink():
-                        pending.unlink()
+                    if portable.is_link(pending):
+                        portable.remove_link(pending)

@@ -135,8 +135,8 @@ def verify_release(release):
 def point(site, name, target):
     site, target = site.resolve(), target.resolve()
     link = site / ("." + name + "-" + secrets.token_hex(6))
-    link.symlink_to(os.path.relpath(target, site))
-    os.replace(link, site / name)
+    portable.link_directory(link, os.path.relpath(target, site))
+    portable.replace_link(link, site / name)
 
 
 def prepare(site, repo, ref, fetch=True):
@@ -177,7 +177,7 @@ def prepare(site, repo, ref, fetch=True):
                 if not (temp / name).is_file():
                     raise ValueError(f"Release lacks {name}")
             files = {
-                str(p.relative_to(temp)): hashlib.sha256(p.read_bytes()).hexdigest()
+                p.relative_to(temp).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in temp.rglob("*")
                 if p.is_file()
             }

@@ -7,6 +7,7 @@ the same on all three. Keep platform checks here so the rest of the code stays f
 import os
 import subprocess
 import time
+from pathlib import Path
 
 WINDOWS = os.name == "nt"
 
@@ -82,6 +83,58 @@ def pid_alive(pid):
     except PermissionError:
         return True
     return True
+
+
+def link_directory(link, target):
+    """Create `link` pointing at the directory `target` (a path relative to link's folder, or absolute).
+
+    Windows only lets administrators and Developer Mode create symlinks; elsewhere fall back to a
+    directory junction, which needs no privilege but must point at an absolute path.
+    """
+    link = Path(link)
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        if not WINDOWS:
+            raise
+        import _winapi  # pragma: no cover
+
+        _winapi.CreateJunction(str((link.parent / target).resolve()), str(link))  # pragma: no cover
+
+
+def is_link(path):
+    """True for a symlink, and on Windows also for a directory junction."""
+    path = Path(path)
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)  # Python 3.12+
+    if WINDOWS and is_junction is not None:  # pragma: no cover
+        return is_junction()
+    if WINDOWS:  # pragma: no cover
+        try:
+            return bool(os.readlink(path))
+        except (OSError, ValueError):
+            return False
+    return False
+
+
+def replace_link(new, target):
+    """Make `target` the directory link `new`, replacing whatever link `target` was.
+
+    POSIX renames over the old link atomically. Windows cannot rename onto an existing directory
+    entry, so it removes the old link first; callers hold the annotation lock, so readers in this
+    server never observe the gap.
+    """
+    if WINDOWS and is_link(target):  # pragma: no cover
+        os.rmdir(target) if os.path.isdir(target) else os.unlink(target)
+    os.replace(new, target)
+
+
+def remove_link(path):
+    if WINDOWS and os.path.isdir(path):  # pragma: no cover
+        os.rmdir(path)  # removes the link or junction itself, never the directory it points to
+    else:
+        os.unlink(path)
 
 
 def detached_process_options():

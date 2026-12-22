@@ -177,7 +177,7 @@ class InkSdkJob(unittest.TestCase):
     def test_zarr_metadata_is_the_only_hidden_name_admitted(self):
         from ink_viewer.server.fuentes import ruta_dentro
 
-        root = Path("/data")
+        root = Path("/data").resolve()  # a drive-qualified path on Windows
         self.assertEqual(
             ruta_dentro(root, "a.zarr/0/.zarray", zarr_meta=True), root / "a.zarr/0/.zarray"
         )
