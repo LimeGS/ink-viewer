@@ -194,7 +194,9 @@ class Commands(unittest.TestCase):
             deploy_runtime.serve(site, "preview", "nonce")
             self.assertEqual(factory.call_args.args[0], ("127.0.0.1", 18102))
             self.assertEqual(factory.return_value.config_path, site / "state/preview/origin.json")
-            self.assertTrue(factory.return_value.fuente.anotaciones.endswith("preview/annotations"))
+            self.assertEqual(
+                Path(factory.return_value.fuente.anotaciones).parts[-2:], ("preview", "annotations")
+            )
             factory.return_value.server_close.assert_called_once()
             settings["env"] = {"AWS_PROFILE": "fixture"}
             with patch.dict(os.environ, {}, clear=False):

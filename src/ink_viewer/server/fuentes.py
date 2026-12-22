@@ -1,7 +1,6 @@
 """Local folders, HTTP directories and S3 prefixes with the same viewer layout."""
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import mimetypes
@@ -17,7 +16,10 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+from ink_viewer import portable
+
 _annotation_locks, _annotation_guard = {}, threading.Lock()
+PAIR_LINK = ".pair-"  # prefix of a directory link being swapped into place
 
 ZARR_META = frozenset({".zarray", ".zattrs", ".zgroup"})
 
@@ -72,11 +74,7 @@ def guardar_json(path, data):
 
 
 def fsync_directorio(path):
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+    portable.fsync_directory(path)
 
 
 def fsync_ruta(path, root):
@@ -156,7 +154,7 @@ class Fuente:
             return sorted(
                 (p.name, p.is_dir())
                 for p in directory.iterdir()
-                if not p.name.startswith(".") and not p.is_symlink()
+                if not p.name.startswith(".") and not portable.is_link(p)
             )
         if self.tipo == "http":
             raise ValueError(
@@ -402,7 +400,10 @@ class Fuente:
         if not self.anotaciones:
             return None
         root = ruta_dentro(Path(self.anotaciones), self.id)
-        return ruta_dentro(root, rel)
+        path = ruta_dentro(root, rel)
+        for alias in (path, path.parent):  # no-op except after a crash mid-swap on Windows
+            portable.recover_link(alias, PAIR_LINK)
+        return path
 
     def guardar_mascara(self, rel, body):
         path = self.mascara_local(rel)
@@ -436,11 +437,11 @@ class Fuente:
         if not path.resolve().is_relative_to(root.resolve()):
             raise ValueError("Invalid annotation lock")
         with self.mascara_lock, path.open("a+b") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX)
+            portable.lock_exclusive(stream)
             try:
                 yield
             finally:
-                fcntl.flock(stream, fcntl.LOCK_UN)
+                portable.unlock(stream)
 
     def guardar_par(self, directories, files):
         """Publish immutable pairs by atomically switching each directory alias.
@@ -463,6 +464,7 @@ class Fuente:
             generations.mkdir(parents=True, exist_ok=True)
             generation = Path(tempfile.mkdtemp(prefix="pair-", dir=generations))
             previous, published, temporary = [], [], []
+            settled = False  # False only if something like process death escaped both paths below
             try:
                 # ponytail: hard-link directory snapshots grow with saved history; prune only through an explicit retention policy.
                 for target in targets:
@@ -492,13 +494,11 @@ class Fuente:
                 fsync_directorio(root.parent)
                 for target in targets:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    pending = target.parent / (".pair-" + uuid.uuid4().hex)
-                    pending.symlink_to(
-                        os.path.relpath(generation, target.parent), target_is_directory=True
-                    )
+                    pending = target.parent / (PAIR_LINK + target.name + "-" + uuid.uuid4().hex)
+                    portable.link_directory(pending, os.path.relpath(generation, target.parent))
                     temporary.append(pending)
                     archived = None
-                    if target.is_symlink():
+                    if portable.is_link(target):
                         old = os.readlink(target)
                     elif target.exists():
                         # Archive the intact legacy directory; a crash here loses an alias, never half a pair.
@@ -508,26 +508,30 @@ class Fuente:
                     else:
                         old = None
                     previous.append((target, old, archived))
-                    os.replace(pending, target)
+                    portable.replace_link(pending, target)
                     published.append(target)
                     fsync_ruta(target.parent, root)
+                settled = True
             except Exception:
+                settled = True
                 for target, old, archived in reversed(previous):
                     if archived:
-                        if target.is_symlink():
-                            target.unlink()
+                        if portable.is_link(target):
+                            portable.remove_link(target)
                         os.replace(archived, target)
                     elif old is not None:
-                        pending = target.parent / (".pair-" + uuid.uuid4().hex)
-                        pending.symlink_to(old, target_is_directory=True)
+                        pending = target.parent / (PAIR_LINK + target.name + "-" + uuid.uuid4().hex)
+                        portable.link_directory(pending, old)
                         temporary.append(pending)
-                        os.replace(pending, target)
-                    elif target in published and target.is_symlink():
-                        target.unlink()
+                        portable.replace_link(pending, target)
+                    elif target in published and portable.is_link(target):
+                        portable.remove_link(target)
                     fsync_directorio(target.parent)
                 shutil.rmtree(generation)
                 raise
             finally:
-                for pending in temporary:
-                    if pending.is_symlink():
-                        pending.unlink()
+                # On Windows a link removed mid-swap is restored from its pending link
+                # (portable.recover_link), so keep those when the swap was cut short.
+                for pending in temporary if settled or not portable.WINDOWS else ():
+                    if portable.is_link(pending):
+                        portable.remove_link(pending)

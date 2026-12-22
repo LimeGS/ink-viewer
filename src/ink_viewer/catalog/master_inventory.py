@@ -54,7 +54,7 @@ def fingerprints(cat):
         if p.name.startswith("PHerc") and (p / "segments").is_dir()
     ]
     return {
-        str(p.relative_to(cat)): [p.stat().st_size, p.stat().st_mtime_ns]
+        p.relative_to(cat).as_posix(): [p.stat().st_size, p.stat().st_mtime_ns]
         for p in paths
         if p.exists()
     }
@@ -406,7 +406,7 @@ def map_info(source, run, depth, contrast="fixed"):
                 except (OSError, ValueError):
                     continue
                 path = candidate
-                rel = str(path.relative_to(Path(source.origen).resolve()))
+                rel = path.relative_to(Path(source.origen).resolve()).as_posix()
                 representation = "preview_ds" + str(scale)
                 found = True
                 break

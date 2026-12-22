@@ -73,12 +73,13 @@ class DeploymentGuards(unittest.TestCase):
         file = runtime / "process.json"
         data = {"pid": 4242, "port": 18102, "nonce": "owned"}
         file.write_text(json.dumps(data))
-        with patch.object(viewerctl.os, "kill", side_effect=ProcessLookupError):
+        with patch.object(viewerctl.portable, "pid_alive", return_value=False):
             viewerctl.stop(self.site, "preview")
         self.assertFalse(file.exists())
         file.write_text(json.dumps(data))
         for value in (OSError("offline"), {"nonce": "somebody-else"}):
             with (
+                patch.object(viewerctl.portable, "pid_alive", return_value=True) as alive,
                 patch.object(viewerctl.os, "kill") as kill,
                 patch.object(viewerctl, "health") as health,
             ):
@@ -88,8 +89,10 @@ class DeploymentGuards(unittest.TestCase):
                     health.return_value = value
                 with self.assertRaises(ValueError):
                     viewerctl.stop(self.site, "preview")
-                kill.assert_called_once_with(4242, 0)
+                alive.assert_called_once_with(4242)
+                kill.assert_not_called()
         with (
+            patch.object(viewerctl.portable, "pid_alive", return_value=True),
             patch.object(viewerctl.os, "kill"),
             patch.object(viewerctl, "health", return_value={"nonce": "owned"}),
             patch.object(viewerctl.socket, "socket") as socket,

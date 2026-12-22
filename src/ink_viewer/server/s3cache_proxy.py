@@ -34,6 +34,7 @@ import ink_viewer.catalog.master_inventory as master
 import ink_viewer.server.canonical_masks as canonical
 import ink_viewer.server.corte as corte
 import ink_viewer.server.inksdk_job as inksdk
+from ink_viewer import portable
 from ink_viewer.paths import VIEWER_TOOLS, WEB_ROOT, web_asset
 from ink_viewer.server.fuentes import Fuente, guardar_json, ruta_dentro
 from ink_viewer.server.hf_sync import HFSync
@@ -53,7 +54,7 @@ class MapTooLarge(ValueError):
 
 CODE = WEB_ROOT
 STATIC = {
-    str(path.relative_to(CODE))
+    path.relative_to(CODE).as_posix()
     for path in CODE.rglob("*")
     if path.is_file() and path.suffix in {".js", ".css", ".html", ".woff2", ".webp", ".ico"}
 }
@@ -1374,9 +1375,9 @@ class Handler(SimpleHTTPRequestHandler):
                     {"error": "Pair members are saved together: use /api/mascara-par"}, 409
                 )
             if any(
-                (
-                    Path(self.fuente.anotaciones) / self.fuente.id / ("catalog/" + key)
-                ).parent.is_symlink()
+                portable.is_link(
+                    (Path(self.fuente.anotaciones) / self.fuente.id / ("catalog/" + key)).parent
+                )
                 for key in claves
             ):
                 return self._json(
