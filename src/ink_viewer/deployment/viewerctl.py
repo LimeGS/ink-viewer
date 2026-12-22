@@ -19,6 +19,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from ink_viewer import portable
 from ink_viewer.paths import LEGACY_RELEASE_FILES, RELEASE_FILES, SOURCE_ROOT
 
 ENV_NAMES = {
@@ -198,9 +199,7 @@ def stop(site, channel):
     if not record.exists():
         return
     data = json.loads(record.read_text())
-    try:
-        os.kill(data["pid"], 0)
-    except ProcessLookupError:
+    if not portable.pid_alive(data["pid"]):
         record.unlink()
         return
     try:
@@ -254,7 +253,7 @@ def start(site, channel):
             stdout=log,
             stderr=log,
             stdin=subprocess.DEVNULL,
-            start_new_session=True,
+            **portable.detached_process_options(),
             cwd=release,
             env=dict(os.environ, PYTHONPATH=str(python_path)),
         )

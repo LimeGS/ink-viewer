@@ -1,7 +1,6 @@
 """Local folders, HTTP directories and S3 prefixes with the same viewer layout."""
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import mimetypes
@@ -16,6 +15,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 from urllib.parse import quote, urlsplit
+
+from ink_viewer import portable
 
 _annotation_locks, _annotation_guard = {}, threading.Lock()
 
@@ -72,11 +73,7 @@ def guardar_json(path, data):
 
 
 def fsync_directorio(path):
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+    portable.fsync_directory(path)
 
 
 def fsync_ruta(path, root):
@@ -436,11 +433,11 @@ class Fuente:
         if not path.resolve().is_relative_to(root.resolve()):
             raise ValueError("Invalid annotation lock")
         with self.mascara_lock, path.open("a+b") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX)
+            portable.lock_exclusive(stream)
             try:
                 yield
             finally:
-                fcntl.flock(stream, fcntl.LOCK_UN)
+                portable.unlock(stream)
 
     def guardar_par(self, directories, files):
         """Publish immutable pairs by atomically switching each directory alias.
