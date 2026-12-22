@@ -4,6 +4,7 @@ Everything else in the viewer is plain pathlib, sockets and the standard HTTP se
 the same on all three. Keep platform checks here so the rest of the code stays free of them.
 """
 
+import glob
 import os
 import subprocess
 import time
@@ -128,6 +129,24 @@ def replace_link(new, target):
     if WINDOWS and is_link(target):  # pragma: no cover
         os.rmdir(target) if os.path.isdir(target) else os.unlink(target)
     os.replace(new, target)
+
+
+def recover_link(target, prefix):
+    """Finish a link swap that a crash interrupted (Windows only).
+
+    replace_link on Windows removes the old link before renaming the new one into place. If the
+    process dies in between, the new link is left beside the target as `prefix + name + "-..."`:
+    promote the newest one so the alias again points at a complete generation.
+    """
+    target = Path(target)
+    if not WINDOWS or os.path.lexists(target):
+        return
+    pattern = glob.escape(prefix + target.name) + "-*"  # pragma: no cover
+    pending = sorted(
+        target.parent.glob(pattern), key=lambda p: p.lstat().st_mtime_ns
+    )  # pragma: no cover
+    if pending:  # pragma: no cover
+        os.replace(pending[-1], target)
 
 
 def remove_link(path):

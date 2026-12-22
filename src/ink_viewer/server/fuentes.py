@@ -19,6 +19,7 @@ from urllib.parse import quote, urlsplit
 from ink_viewer import portable
 
 _annotation_locks, _annotation_guard = {}, threading.Lock()
+PAIR_LINK = ".pair-"  # prefix of a directory link being swapped into place
 
 ZARR_META = frozenset({".zarray", ".zattrs", ".zgroup"})
 
@@ -399,7 +400,10 @@ class Fuente:
         if not self.anotaciones:
             return None
         root = ruta_dentro(Path(self.anotaciones), self.id)
-        return ruta_dentro(root, rel)
+        path = ruta_dentro(root, rel)
+        for alias in (path, path.parent):  # no-op except after a crash mid-swap on Windows
+            portable.recover_link(alias, PAIR_LINK)
+        return path
 
     def guardar_mascara(self, rel, body):
         path = self.mascara_local(rel)
@@ -460,6 +464,7 @@ class Fuente:
             generations.mkdir(parents=True, exist_ok=True)
             generation = Path(tempfile.mkdtemp(prefix="pair-", dir=generations))
             previous, published, temporary = [], [], []
+            settled = False  # False only if something like process death escaped both paths below
             try:
                 # ponytail: hard-link directory snapshots grow with saved history; prune only through an explicit retention policy.
                 for target in targets:
@@ -489,7 +494,7 @@ class Fuente:
                 fsync_directorio(root.parent)
                 for target in targets:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    pending = target.parent / (".pair-" + uuid.uuid4().hex)
+                    pending = target.parent / (PAIR_LINK + target.name + "-" + uuid.uuid4().hex)
                     portable.link_directory(pending, os.path.relpath(generation, target.parent))
                     temporary.append(pending)
                     archived = None
@@ -506,14 +511,16 @@ class Fuente:
                     portable.replace_link(pending, target)
                     published.append(target)
                     fsync_ruta(target.parent, root)
+                settled = True
             except Exception:
+                settled = True
                 for target, old, archived in reversed(previous):
                     if archived:
                         if portable.is_link(target):
                             portable.remove_link(target)
                         os.replace(archived, target)
                     elif old is not None:
-                        pending = target.parent / (".pair-" + uuid.uuid4().hex)
+                        pending = target.parent / (PAIR_LINK + target.name + "-" + uuid.uuid4().hex)
                         portable.link_directory(pending, old)
                         temporary.append(pending)
                         portable.replace_link(pending, target)
@@ -523,6 +530,8 @@ class Fuente:
                 shutil.rmtree(generation)
                 raise
             finally:
-                for pending in temporary:
+                # On Windows a link removed mid-swap is restored from its pending link
+                # (portable.recover_link), so keep those when the swap was cut short.
+                for pending in temporary if settled or not portable.WINDOWS else ():
                     if portable.is_link(pending):
                         portable.remove_link(pending)
